@@ -1,0 +1,11 @@
+data/*.csv
+data/*.zip
+data/*.jpg
+data/*.png
+data/*.txt
+*.pt
+*.pth
+*.h5
+*.pkl
+venv/
+.ipynb_checkpoints/
