@@ -1,0 +1,137 @@
+\documentclass[conference,a4paper,10pt]{IEEEtran}
+\usepackage[T1]{fontenc}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{url}
+
+\begin{document}
+
+\title{Task C3: Image Captioning with a CNN Encoder and an LSTM Decoder}
+
+\author{
+\IEEEauthorblockN{Muhammad Umer Altaf \quad|\quad Roll No.\ 70154630 \quad|\quad Section BSES C}
+\IEEEauthorblockA{Department of Intelligent Systems, The University of Lahore \\
+Repository: \url{https://github.com/[username]/AI101-ML-Assignment-70154630} \\
+Instructor: Dr.\ Muhammad Awais, AI Architect}
+}
+
+\maketitle
+
+\section{Introduction}
+Image captioning bridges computer vision and natural language generation by translating visual scenes into grammatical English descriptions. Using the Flickr8k dataset, we built two CNN--LSTM ``merge'' captioners with frozen ImageNet encoders (ResNet-50 and EfficientNet-B0) trained strictly on image-level splits, and compared greedy decoding against beam search ($k=3, 5$). Our main finding is that ResNet-50 with Beam Search ($k=3$) achieved the highest test BLEU-4 of 0.2100 (BLEU-1: 0.6285), outperforming greedy decoding (0.1733) while shrinking output vocabulary diversity from 286 to 268 distinct words.
+
+\section{Problem Statement}
+Given an RGB image $\mathbf{x}$, the task is supervised sequence-to-sequence generation ($\text{image} \rightarrow \text{text}$) learning $f : \mathbf{x} \mapsto \mathbf{y} = (w_1, \dots, w_T)$, a variable-length token sequence over vocabulary $\mathcal{V}$. Success is evaluated by Corpus BLEU-1 through BLEU-4 against five human reference captions per test image. Constraints include preserving image-level splits so all five captions of an image stay together, limited vocabulary coverage (3.19\% test OOV), and mode collapse toward frequent caption templates.
+
+\section{Dataset Used}
+We used Flickr8k~\cite{hodosh2013}, comprising 8,091 images with five captions each (40,455 captions total; obtained via public dataset mirror matching Kaggle \texttt{adityajn105/flickr8k}). All captions were lowercased, stripped of punctuation, filtered to alphabetic tokens, and wrapped with \texttt{<start>} and \texttt{<end>} markers. To prevent leakage, images were shuffled (\texttt{SEED=42}) and split by image into 6,000 train (30,000 captions), 1,000 validation (5,000 captions), and 1,091 test images (5,455 captions). Vocabulary was constructed strictly from training captions with minimum frequency~5.
+
+\section{Dataset Statistics}
+Table~\ref{tab:stats} summarises caption lengths, vocabulary, and OOV statistics, and Figure~\ref{fig:eda} shows the length distribution and top training words.
+
+\begin{table}[h]
+\centering
+\caption{Flickr8k dataset and vocabulary statistics.}
+\label{tab:stats}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{ll}
+\toprule
+\textbf{Property} & \textbf{Value} \\
+\midrule
+Images / Captions & 8,091 images / 40,455 captions (5 per image) \\
+Caption length (words) & Mean $10.79 \pm 3.76$ (median 10, 95th pct 18, max 37) \\
+Vocab before / after ($\text{freq}\ge 5$) & 7,695 / 2,562 words (+4 special = 2,566) \\
+Test OOV rate & 3.19\% \\
+Train / val / test (by image) & 6,000 / 1,000 / 1,091 images \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.80\columnwidth]{c3_eda.png}
+\caption{Caption length distribution (left) and top-15 training words (right).}
+\label{fig:eda}
+\end{figure}
+
+\section{Methodology}
+\subsection{Learning Setting}
+We implemented a CNN--LSTM ``merge'' architecture in PyTorch~\cite{paszke2019}. Model~1 uses a frozen ImageNet-pretrained \textbf{ResNet-50} encoder (2,048-d features, extracted in 51.4\,s on a Google Colab Tesla T4 GPU), while Model~2 varies the backbone using a frozen \textbf{EfficientNet-B0} encoder (1,280-d features, extracted in 54.8\,s). Extracted vectors are projected via a 256-unit dense + ReLU layer and added to the 256-unit LSTM caption-prefix hidden state, followed by a ReLU + linear softmax layer over the 2,566-word vocabulary.
+
+\subsection{Data Split and Parameter Settings}
+Image-level splitting (6,000/1,000/1,091, \texttt{SEED=42}) guarantees unseen test images. Both models used identical training hyperparameters (Table~\ref{tab:params}) and were evaluated with Greedy, Beam ($k=3$), and Beam ($k=5$) decoding.
+
+\begin{table}[h]
+\centering
+\caption{Model architecture and training settings (Tesla T4 GPU).}
+\label{tab:params}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lll}
+\toprule
+\textbf{Model} & \textbf{Architecture \& Training Hyperparameters} & \textbf{Train Time / Val Loss} \\
+\midrule
+Model 1 (ResNet-50) & 2048$\rightarrow$256; Emb 256; LSTM 256; Drop 0.4; Adam lr=1e-3; bs=128; 25 ep (pat=4) & 92.1\,s / 2.6650 \\
+Model 2 (EfficientNet-B0) & 1280$\rightarrow$256; Emb 256; LSTM 256; Drop 0.4; Adam lr=1e-3; bs=128; 25 ep (pat=4) & 90.6\,s / 2.7127 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\section{Results and Analysis}
+\subsection{Results}
+Table~\ref{tab:results} compares Corpus BLEU-1..4, distinct words used, and average generated length across all 1,091 test images. Figure~\ref{fig:loss} shows training/validation loss curves, and Figure~\ref{fig:examples} shows three good and three poor test predictions.
+
+\begin{table}[h]
+\centering
+\caption{Test-set Corpus BLEU-1..4 and diversity (1,091 images). Best in bold.}
+\label{tab:results}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{llcccccc}
+\toprule
+\textbf{Model} & \textbf{Decoding} & \textbf{B-1} & \textbf{B-2} & \textbf{B-3} & \textbf{B-4} & \textbf{Distinct} & \textbf{Avg Len} \\
+\midrule
+ResNet-50 & Greedy & 0.5745 & 0.3974 & 0.2622 & 0.1733 & \textbf{286} & 11.27 \\
+\textbf{ResNet-50} & \textbf{Beam k=3} & \textbf{0.6285} & \textbf{0.4430} & \textbf{0.3050} & \textbf{0.2100} & 268 & 9.73 \\
+ResNet-50 & Beam k=5 & 0.6208 & 0.4371 & 0.2973 & 0.2008 & 267 & 8.94 \\
+\midrule
+EfficientNet-B0 & Greedy & 0.5731 & 0.3913 & 0.2563 & 0.1668 & 269 & 11.07 \\
+EfficientNet-B0 & Beam k=3 & 0.6172 & 0.4304 & 0.2898 & 0.1930 & 255 & 9.57 \\
+EfficientNet-B0 & Beam k=5 & 0.6062 & 0.4256 & 0.2912 & 0.1961 & 247 & 8.76 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.78\columnwidth]{c3_loss_curves.png}
+\caption{Training and validation cross-entropy loss curves (25 epochs).}
+\label{fig:loss}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.84\columnwidth]{c3_examples.png}
+\caption{Three high-BLEU (top) and three low-BLEU (bottom) test examples.}
+\label{fig:examples}
+\end{figure}
+
+\subsection{Analysis}
+\textbf{Beam search vs.\ greedy:} Beam search ($k=3$) improves BLEU across both models (ResNet-50 BLEU-4 rises from 0.1733 to 0.2100), whereas $k=5$ slightly lowers ResNet-50 BLEU-4 (0.2008) because unnormalised log-probabilities favour shorter, generic captions (average length drops from 11.27 in greedy to 9.73 at $k=3$ and 8.94 at $k=5$).
+
+\textbf{Generic captions and distinct words:} Out of 2,562 training words, ResNet-50 Beam-3 uses only 268 distinct words (10.5\%) and EfficientNet-B0 Beam-3 uses 255 (10.0\%). Because dogs and grass dominate Flickr8k (`dog' appears 6,166 times in train), likelihood maximisation converges to safe templates such as \textit{``a brown dog is running through the grass''} (Good~1) even when inaccurate.
+
+\textbf{Common errors:} Qualitative inspection (Figure~\ref{fig:examples}) reveals: (1) \textit{scene/action hallucination} (Poor~1: an indoor elderly person holding a white dog is captioned \textit{``two dogs are fighting''} by M1 and \textit{``a white dog is running on the grass''} by M2); (2) \textit{counting errors} (Good~3: one dog becomes \textit{``two dogs''} in M2; Poor~3: two men become \textit{``a man''} in M1); (3) \textit{gender/attribute bias} (Poor~3: two men are captioned \textit{``a man and a woman''} by M2); and (4) rare-word \texttt{<unk>} emissions (Poor~2: \textit{``sitting on a <unk>''}).
+
+\section{Conclusion}
+Frozen ResNet-50 with a Merge-LSTM decoder and Beam-3 search achieved 0.2100 BLEU-4 in under 2 minutes on a T4 GPU, outperforming EfficientNet-B0 (0.1930) and greedy decoding (0.1733). However, global pooled CNN features lack spatial grounding, causing counting, scene, and gender errors across just 268 distinct words. Next, we would add spatial attention (Show, Attend and Tell) with length-normalised beam search.
+
+\section*{AI Use Disclosure}
+I used Antigravity (Google Gemini) for PyTorch Merge-LSTM implementation guidance, batched CNN feature caching, beam-search decoding logic, and LaTeX formatting. The following parts were generated or substantially assisted by AI: Colab notebook cells for data preparation, training, BLEU evaluation, and LaTeX report layout. I verified this content by running the notebook on a Tesla T4 GPU in Google Colab and checking every metric, loss curve, and example caption against notebook outputs. All experiments, results, and analysis in this report were produced and checked by me, and I take full responsibility for this work.
+
+\begin{thebibliography}{2}
+\bibitem{hodosh2013} M.~Hodosh, P.~Young, and J.~Hockenmaier, ``Framing image description as a ranking task: Data, models and evaluation metrics,'' \textit{JAIR}, vol.~47, pp.~853--899, 2013.
+\bibitem{paszke2019} A.~Paszke et al., ``PyTorch: An imperative style, high-performance deep learning library,'' \textit{NeurIPS}, vol.~32, 2019.
+\end{thebibliography}
+
+\end{document}
