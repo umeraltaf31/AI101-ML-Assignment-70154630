@@ -1,0 +1,155 @@
+\documentclass[conference,a4paper,10pt]{IEEEtran}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{url}
+
+\begin{document}
+
+\title{Task B2: Predicting Wine Critic Scores from Tasting Notes and Metadata}
+
+\author{
+\IEEEauthorblockN{Muhammad Umer Altaf \quad|\quad Roll No.\ 70154630 \quad|\quad Section BSES C}
+\IEEEauthorblockA{Department of Intelligent Systems, The University of Lahore \\
+Repository: \url{https://github.com/[username]/AI101-ML-Assignment-70154630} \\
+Instructor: Dr.\ Muhammad Awais, AI Architect}
+}
+
+\maketitle
+
+\section{Introduction}
+Predicting expert wine ratings from tasting notes and bottle metadata reveals how sensory descriptions and origin relate to perceived quality. We de-duplicated nearly 130,000 WineEnthusiast reviews, built a leak-free feature pipeline combining $\log(\text{price})$, categorical origin/producer metadata, and TF-IDF text features, and compared a mean baseline, Ridge regression, Linear SVR, and LightGBM. Our main finding is that Ridge regression ($\alpha=2.0$) on combined features achieved the best test RMSE of 1.4877 ($R^2 = 0.7691$), outperforming metadata alone by 0.8386 RMSE points.
+
+\section{Problem Statement}
+Given a wine review $\mathbf{x}$ comprising numeric price, categorical metadata (country, province, variety, winery, taster name), and a free-text tasting note, the task is supervised regression to learn $f : \mathbf{x} \mapsto y \in [80, 100]$, where $y$ is the critic's integer point score. Success is measured by MAE, RMSE, and $R^2$ on a held-out test set. Key constraints include missing prices (6.99\%) and taster names (20.77\%), thousands of exact duplicate rows in the raw CSV that cause data leakage if not removed prior to splitting, and heavy concentration of scores around 85--92 points.
+
+\section{Dataset Used}
+We used the Kaggle Wine Reviews dataset (\texttt{winemag-data-130k-v2.csv}, \texttt{zynicide/wine-reviews}, open Kaggle licence)~\cite{wine2017}, scraped from WineEnthusiast. Each record includes price (USD), origin and producer metadata, taster name, tasting description, and critic points (80--100). Before splitting, we ignored the raw index column and removed 9,983 exact duplicate rows plus 33 additional duplicate descriptions (0 rows had missing description or points), leaving 119,955 unique reviews.
+
+\section{Dataset Statistics}
+Table~\ref{tab:stats} reports dataset and vocabulary statistics, and Figure~\ref{fig:eda} illustrates the distributions. Critic points span 80--100 with mean $88.44 \pm 3.09$. Price ranges from \$4 to \$3,300 and correlates strongly with points after log-transformation ($r = 0.6177$). Review length averages $40.4 \pm 11.2$ words (median 40) and correlates positively with score ($r = 0.5218$). Top countries are US (50,448), France (20,351), and Italy (17,921); top varieties are Pinot Noir (12,277), Chardonnay (10,867), and Cabernet Sauvignon (8,837).
+
+\begin{table}[h]
+\centering
+\caption{Dataset statistics (after de-duplication).}
+\label{tab:stats}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{ll}
+\toprule
+\textbf{Property} & \textbf{Value} \\
+\midrule
+Samples (after cleaning) & 119,955 (10,016 duplicates removed) \\
+Features (num / cat / text) & 1 (\texttt{log\_price}) / 5 / 1 (\texttt{description}) \\
+Target range \& mean$\pm$sd & 80--100; $88.44 \pm 3.09$ \\
+Missing values (\%) & \texttt{price}: 6.99\%, \texttt{taster}: 20.77\%, \texttt{country/prov}: 0.05\% \\
+Text length (words) & Mean $40.4 \pm 11.2$ (median 40) \\
+TF-IDF vocabulary & 20,000 (1--2 grams, \texttt{min\_df=3}) \\
+Train / validation / test & 95,964 (80\%) / 11,995 (10\%) / 11,996 (10\%) \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.86\columnwidth]{b2_eda.png}
+\caption{EDA: points distribution, $\log(\text{price})$, points vs.\ $\log(\text{price})$, and mean description length vs.\ points.}
+\label{fig:eda}
+\end{figure}
+
+\section{Methodology}
+\subsection{Learning Setting}
+This is a supervised regression task comparing a \texttt{DummyRegressor} mean baseline, Ridge regression, Linear SVR, and LightGBM~\cite{pedregosa2011}. All preprocessing was fitted strictly on the training split: \texttt{log(price)} used median imputation with a missingness indicator and \texttt{StandardScaler}; categorical columns were imputed with \texttt{"Missing"} and one-hot encoded keeping the top 50 categories per column (grouping rare values into an infrequent bucket, yielding 216 metadata features); and descriptions were vectorised with 20k-feature TF-IDF (uni- and bi-grams). For LightGBM, TF-IDF was compressed via 100-component \texttt{TruncatedSVD} fitted on training text only.
+
+\subsection{Data Split Approach}
+After de-duplication, we performed an 80/10/10 train/validation/test split with \texttt{SEED=42}. Hyperparameters were tuned on the validation set, and the test set was evaluated once.
+
+\subsection{Parameter Settings}
+Table~\ref{tab:params} lists the hyperparameter search spaces and selected values.
+
+\begin{table}[h]
+\centering
+\caption{Hyperparameter settings.}
+\label{tab:params}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lll}
+\toprule
+\textbf{Model} & \textbf{Search space} & \textbf{Selected} \\
+\midrule
+Baseline (Mean) & \texttt{strategy="mean"} & Default \\
+Ridge Regression & $\alpha \in \{0.5, 1.0, 2.0, 5.0, 10.0\}$ & $\alpha = 2.0$ \\
+Linear SVR & $C \in \{0.1, 0.5, 1.0, 2.0\}$ & $C = 1.0$ \\
+LightGBM (Meta+SVD100) & $(n_{\text{est}}, \text{lr}) \in \{(150,0.1),(250,0.1),(250,0.15)\}$ & $(250, 0.15)$, leaves=31 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\section{Results and Analysis}
+\subsection{Results}
+Table~\ref{tab:results} compares all models and the mandatory ablation study on the same test set. Table~\ref{tab:bands} and Figure~\ref{fig:results} report residuals and MAE across points bands for Ridge.
+
+\begin{table}[h]
+\centering
+\caption{Test-set results and ablation study. Best overall in bold.}
+\label{tab:results}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lccc}
+\toprule
+\textbf{Model / Feature Set} & \textbf{MAE} & \textbf{RMSE} & \textbf{$R^2$} \\
+\midrule
+Baseline (Mean) & 2.5378 & 3.0959 & 0.0000 \\
+\textbf{Ridge ($\alpha=2.0$, Combined)} & \textbf{1.1658} & \textbf{1.4877} & \textbf{0.7691} \\
+Linear SVR ($C=1.0$, Combined) & 1.1838 & 1.5126 & 0.7613 \\
+LightGBM (Meta+SVD100) & 1.3676 & 1.7469 & 0.6816 \\
+\midrule
+Ridge Ablation: Metadata-only & 1.8463 & 2.3263 & 0.4354 \\
+Ridge Ablation: Text-only (TF-IDF) & 1.3143 & 1.6716 & 0.7085 \\
+Ridge Ablation: Combined & \textbf{1.1658} & \textbf{1.4877} & \textbf{0.7691} \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{table}[h]
+\centering
+\caption{Ridge test MAE by points band.}
+\label{tab:bands}
+\begin{tabular}{lccc}
+\toprule
+\textbf{Points Band} & \textbf{Count} & \textbf{MAE} & \textbf{Mean Pred vs.\ True} \\
+\midrule
+80--84 & 1,193 & 1.5041 & 84.35 vs.\ 83.14 \\
+85--89 & 6,242 & 1.0286 & 87.41 vs.\ 87.11 \\
+90--94 & 4,325 & 1.2265 & 90.71 vs.\ 91.42 \\
+95--100 & 236 & 1.9710 & 93.98 vs.\ 95.66 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.86\columnwidth]{b2_results.png}
+\caption{Test residual plot (left) and MAE per points band (right) for Ridge.}
+\label{fig:results}
+\end{figure}
+
+\subsection{Analysis}
+\textbf{Tasting note vs.\ price and origin:} Metadata alone achieves $R^2 = 0.4354$ (RMSE 2.3263), whereas text alone reaches $R^2 = 0.7085$ (RMSE 1.6716). Combining both raises $R^2$ to 0.7691 and lowers RMSE by 0.8386 points beyond metadata alone, confirming that tasting notes carry the dominant quality signal while price and origin add complementary context.
+
+\textbf{Indicative Ridge words:} Positive coefficients were largest for praise terms such as \textit{gorgeous} (+7.789), \textit{beautiful} (+7.562), \textit{superb} (+7.410), \textit{delicious} (+7.244), and \textit{complex} (+7.056). Negative weights were driven by defect terms such as \textit{lacks} ($-5.837$), \textit{odd} ($-4.732$), \textit{thin} ($-4.715$), \textit{sour} ($-4.560$), and \textit{volatile} ($-4.536$).
+
+\textbf{Extremes and regression to the mean:} Middle bands (85--89, MAE 1.0286) are predicted best, whereas extremes show much higher error (80--82: MAE 1.8566, $n=304$; 95--100: MAE 1.9710, $n=236$). Under squared-error loss and L2 regularisation, linear predictions pull toward the training mean (88.44): low-scoring wines are over-predicted (84.35 vs.\ 83.14) and top wines are under-predicted (93.98 vs.\ 95.66) because extreme scores are rare and noisy.
+
+\textbf{Effect of skipping de-duplication:} Splitting the raw dataset without de-duplication leaked 12.12\% of test descriptions verbatim into training, artificially inflating test scores to MAE 1.1384, RMSE 1.4545, and $R^2 = 0.7763$.
+
+\section{Conclusion}
+Ridge regression on combined metadata and 20k TF-IDF features accurately predicted critic scores ($R^2 = 0.7691$), outperforming LightGBM on SVD-compressed text due to fine-grained lexical cues. Removing duplicates before splitting prevented 12.12\% test leakage. Future work would fine-tune a pretrained transformer encoder to better distinguish rare 95+ wines.
+
+\section*{AI Use Disclosure}
+I used Antigravity (Google Gemini) for guidance on leak-free ColumnTransformer pipelines, speeding up LightGBM with TruncatedSVD, and LaTeX report formatting. The following parts were generated or substantially assisted by AI: notebook cell structure for EDA, modelling, ablation, and LaTeX layout. I verified this content by running every cell in Google Colab and checking all tables and figures against the notebook outputs. All experiments, results, and analysis in this report were produced and checked by me, and I take full responsibility for this work.
+
+\begin{thebibliography}{2}
+\bibitem{wine2017} Zackthoutt, ``Wine Reviews (WineEnthusiast),'' Kaggle, 2017. \url{https://www.kaggle.com/datasets/zynicide/wine-reviews}
+\bibitem{pedregosa2011} F.~Pedregosa et al., ``Scikit-learn: Machine learning in Python,'' \textit{JMLR}, vol.~12, pp.~2825--2830, 2011.
+\end{thebibliography}
+
+\end{document}
